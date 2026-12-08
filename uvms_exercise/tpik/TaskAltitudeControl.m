@@ -1,18 +1,18 @@
 classdef TaskAltitudeControl < Task
-    %TASKMINALTITUDE Keep the vehicle above a minimum measured altitude.
+    %TASKALTITUDECONTROL Drive the vehicle toward a target altitude.
     %
-    % The task controls world-vertical vehicle velocity using the vehicle-frame twist. It remains inactive until a finite altitude measurement is available.
+    % The task controls world-vertical vehicle velocity using the vehicle-frame twist.
 
     properties
-        feedbackGain = 0.2        % Proportional gain 
-        maxLinearVelocity = 0.2   % Maximum absolute component of the linear velocity reference [m/s].
+        feedbackGain = 0.2        % Proportional altitude-error gain [1/s].
+        maxLinearVelocity = 0.2   % Reserved velocity limit; saturation is currently disabled.
         v_height
-        v_height_goal = 0.0;
+        v_height_goal = 0.0       % Target altitude [m].
     end
 
     methods
         function updateReference(obj, robot)
-            %UPDATEREFERENCE Build a bounded Cartesian feedback velocity.
+            %UPDATEREFERENCE Compute the desired vertical velocity from altitude error.
             %
             % Input:
             %   robot - UvmsModel containing the current altitude measurement.
@@ -22,9 +22,7 @@ classdef TaskAltitudeControl < Task
             obj.v_height = robot.altitude;
 
             if ~isscalar(obj.v_height) || ~isfinite(obj.v_height)
-                % checking if altitude value is not Nan (since sensors may
-                % not provide data immediatley after the start of the
-                % simulation)
+                % No velocity reference is generated until altitude is finite.
                 obj.xdotbar = 0;
                 return
             end
@@ -34,18 +32,16 @@ classdef TaskAltitudeControl < Task
         end
 
         function updateJacobian(obj, robot)
-            %UPDATEJACOBIAN Build the tool Jacobian for arm and vehicle motion.
+            %UPDATEJACOBIAN Map vehicle translation to world-vertical velocity.
             %
             % Input:
-            %   robot - UvmsModel providing q and the vehicle orientation.
+            %   robot - UvmsModel providing the vehicle orientation.
             %
             % Output:
             %   None. Updates obj.J, a [1x13] row mapping system velocities to world-vertical vehicle velocity.
             
             if ~isscalar(obj.v_height) || ~isfinite(obj.v_height)
-                % checking if altitude value is not Nan(since sensors may
-                % not provide data immediatley after the start of the
-                % simulation)
+                % No altitude rate can be computed without a finite measurement.
                 obj.J = zeros(1, numel(robot.q) + 6);
             else
                 obj.J = [zeros(1,numel(robot.q)) robot.wTv(3,1) robot.wTv(3,2) robot.wTv(3,3) zeros(1,3)];
@@ -53,7 +49,7 @@ classdef TaskAltitudeControl < Task
         end
 
         function updateActivation(obj, robot)
-            %UPDATEACTIVATION Activate altitude correction near the minimum.
+            %UPDATEACTIVATION Enable control when altitude is finite.
             %
             % Input:
             %   robot - UvmsModel (unused; retained for the common Task API).
@@ -61,9 +57,7 @@ classdef TaskAltitudeControl < Task
             % Output:
             %   None. Updates obj.A, a [1x1] altitude activation.
             if ~isscalar(obj.v_height) || ~isfinite(obj.v_height)
-                % checking if altitude value is not Nan(since sensors may
-                % not provide data immediatley after the start of the
-                % simulation)
+                % Keep the task inactive until altitude is available.
                 obj.A = 0;
             else
                 obj.A = 1;

@@ -1,51 +1,45 @@
 classdef TaskHorizontalPos < Task
-    %TASKTOOL Six-dimensional Cartesian pose task for the UVMS tool.
+    %TASKHORIZONTALPOS Limit the vehicle's tilt relative to world vertical.
     %
-    % The task drives the tool frame vTt toward the goal frame vTg. Both frames are expressed relative to the vehicle, so the resulting error, reference velocity and Jacobian use a consistent vehicle-frame representation. All six components are permanently active.
+    % The task controls the angle between the vehicle z-axis and world vertical.
 
     properties
-        feedbackGain = 0.2        % Proportional gain 
-        maxLinearVelocity = 0.2   % Maximum absolute component of the linear velocity reference [m/s].
-        maxAngularVelocity = 0.2   % Maximum absolute component of the linear velocity reference [m/s].
-        theta
-        w_rho %since i will need unit vector of rho, w since projected on w
-        theta_max = 0.2;
-        delta = 0.1; %from 0.1 to 0.2 in activation function i have the transition
+        feedbackGain = 0.2        % Proportional tilt-error gain [1/s].
+        maxLinearVelocity = 0.2   % Unused; this task does not command linear velocity.
+        maxAngularVelocity = 0.2  % Maximum tilt-rate reference [rad/s].
+        theta                     % Tilt angle [rad].
+        w_rho                     % Rotation vector from world vertical to the vehicle z-axis.
+        theta_max = 0.2           % Tilt angle at which activation reaches one [rad].
+        delta = 0.1               % Width of the activation transition [rad].
     end
 
     methods
         function updateReference(obj, robot)
-            %UPDATEREFERENCE Build a bounded Cartesian feedback velocity.
+            %UPDATEREFERENCE Compute a tilt-rate reference.
             %
             % Input:
-            %   robot - UvmsModel with current tool transform robot.vTt and desired tool transform robot.vTg.
+            %   robot - UvmsModel providing the current vehicle orientation.
             %
             % Output:
-            %   None. Updates obj.xdotbar as [angular; linear] velocity, expressed in the vehicle frame.
+            %   None. Updates obj.xdotbar with a scalar reference rate for the tilt angle.
 
-            % compute cross prod(versor lemma -> theta and out[output betwen two rot matrices], but can 
-            % use reduced versor lemma which gives theta and rot vector normalized])
-            % then take norm, so i can do it on any frame
-            obj.w_rho = ReducedVersorLemma([0 0 1]',robot.wTv(1:3,3)); % passing kw[0 0 1] and kv, ->
-            % computes the rotation vector (there is additional sin(theta), otherwise i dont get theta)
+            % The rotation vector is expressed in world coordinates.
+            obj.w_rho = ReducedVersorLemma([0 0 1]',robot.wTv(1:3,3));
             obj.theta = norm(obj.w_rho);
-            obj.xdotbar = Saturate(obj.feedbackGain*((obj.theta_max-obj.delta)-obj.theta), obj.maxAngularVelocity); %theta star - theta
+            obj.xdotbar = Saturate(obj.feedbackGain*((obj.theta_max-obj.delta)-obj.theta), obj.maxAngularVelocity);
         end
 
         function updateJacobian(obj, robot)
-            %UPDATEJACOBIAN Build the tool Jacobian for arm and vehicle motion.
+            %UPDATEJACOBIAN Map system velocity to the tilt-angle rate.
             %
             % Input:
-            %   robot - UvmsModel providing q and the transforms vTb, vTe, vTt and eTt.
+            %   robot - UvmsModel providing the vehicle orientation.
             %
             % Output:
-            %   None. Updates obj.J, a [6x13] matrix with columns ordered as [seven arm joints, six vehicle velocities]. Rows follow the [angular; linear] convention used by obj.xdotbar.
+            %   None. Updates obj.J, a [1x13] matrix with columns ordered as [seven arm joints, six vehicle velocities].
             
             if (obj.theta ~= 0)
-                w_n = obj.w_rho/obj.theta; % write where vector are projected -> w_n and w_rho projected on world frame
-                % jacobian not projected anywhere since its scalar, but one
-                % when w_n' multiplied with wRv need to be careful to
-                % frames
+                w_n = obj.w_rho/obj.theta;
                 obj.J = w_n'*[zeros(3,numel(robot.q)) zeros(3,3) robot.wTv(1:3,1:3)];
             else
                 obj.J = zeros(1, numel(robot.q) + 6);
@@ -53,13 +47,13 @@ classdef TaskHorizontalPos < Task
         end
 
         function updateActivation(obj, robot)
-            %UPDATEACTIVATION Keep all Cartesian components fully active.
+            %UPDATEACTIVATION Increase activation as the tilt exceeds its tolerance.
             %
             % Input:
             %   robot - UvmsModel (unused; retained for the common Task API).
             %
             % Output:
-            %   None. Sets obj.A to the [6x6] identity matrix.
+            %   None. Sets obj.A to a scalar that reaches one at theta_max.
             obj.A = IncreasingBellShapedFunction(obj.theta_max - obj.delta, obj.theta_max, 0, 1, obj.theta);
         end
     end

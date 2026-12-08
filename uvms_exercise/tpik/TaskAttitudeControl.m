@@ -1,21 +1,21 @@
 classdef TaskAttitudeControl < Task
-    %TASKATTITUDECONTROL Align the vehicle orientation with its goal.
+    %TASKATTITUDECONTROL Generate an angular-velocity reference from orientation error.
 
     properties
-        maxAngularVelocity = 0.2  % Maximum absolute component of the angular velocity reference [rad/s].
-        feedbackGain = 0.2        % Proportional gain 
+        maxAngularVelocity = 0.2  % Reserved angular-velocity limit; saturation is currently disabled [rad/s].
+        feedbackGain = 0.2        % Proportional orientation-error gain [1/s].
         threshold_ = 0.01;
     end
 
     methods
         function updateReference(obj, robot)
-            %UPDATEREFERENCE Build a bounded Cartesian feedback velocity.
+            %UPDATEREFERENCE Compute a world-frame angular-velocity reference.
             %
             % Input:
-            %   robot - UvmsModel with current tool transform robot.vTt and desired tool transform robot.vTg.
+            %   robot - UvmsModel with current vehicle orientation robot.wTv and goal orientation robot.wRgv.
             %
             % Output:
-            %   None. Updates obj.xdotbar as [angular; linear] velocity, expressed in the vehicle frame.
+            %   None. Updates obj.xdotbar, a three-component angular-velocity reference in world coordinates.
             goal_orientation = robot.wRgv;
             err = (1/2)* (cross(robot.wTv(1:3,1),goal_orientation(:,1)) + ...
                           cross(robot.wTv(1:3,2),goal_orientation(:,2)) + ...
@@ -25,13 +25,13 @@ classdef TaskAttitudeControl < Task
         end
 
         function updateJacobian(obj, robot)
-            %UPDATEJACOBIAN Build the tool Jacobian for arm and vehicle motion.
+            %UPDATEJACOBIAN Map vehicle angular velocity to world angular velocity.
             %
             % Input:
-            %   robot - UvmsModel providing q and the transforms vTb, vTe, vTt and eTt.
+            %   robot - UvmsModel providing the vehicle orientation.
             %
             % Output:
-            %   None. Updates obj.J, a [6x13] matrix with columns ordered as [seven arm joints, six vehicle velocities]. Rows follow the [angular; linear] convention used by obj.xdotbar.
+            %   None. Updates obj.J, a [3x13] matrix with columns ordered as [seven arm joints, six vehicle velocities].
             
             obj.J = [zeros(3,10) robot.wTv(1:3,1:3)];
         end
@@ -40,10 +40,10 @@ classdef TaskAttitudeControl < Task
             %UPDATEACTIVATION Disable orientation control once the goal is reached.
             %
             % Input:
-            %   robot - UvmsModel (unused; retained for the common Task API).
+            %   robot - UvmsModel providing the current and goal orientations.
             %
             % Output:
-            %   None. Sets obj.A to the [6x6] identity matrix.
+            %   None. Sets obj.A to the [3x3] identity matrix outside the goal tolerance.
             goal_orientation = robot.wRgv;
             err = (1/2)* (cross(robot.wTv(1:3,1), goal_orientation(:,1)) + ...
                           cross(robot.wTv(1:3,2), goal_orientation(:,2)) + ...

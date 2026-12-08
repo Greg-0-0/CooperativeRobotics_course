@@ -5,13 +5,13 @@ classdef TaskVehiclePosition < Task
     % Vehicle orientation is not part of this task.
 
     properties
-        feedbackGain = 0.2        % Proportional gain that converts Cartesian error into a velocity reference [1/s]. cannot be too high to avoid oscillation and saturation (ex 3)
-        maxLinearVelocity = 0.2   % Maximum absolute component of the linear velocity reference [m/s].
+        feedbackGain = 0.2        % Proportional position-error gain [1/s].
+        maxLinearVelocity = 0.2   % Reserved velocity limit; saturation is currently disabled [m/s].
     end
 
     methods
         function updateReference(obj, robot)
-            %UPDATEREFERENCE Build a bounded Cartesian feedback velocity.
+            %UPDATEREFERENCE Compute the desired world-frame position velocity.
             %
             % Input:
             %   robot - UvmsModel with current vehicle pose robot.wTv and desired pose robot.wTgv.
@@ -22,7 +22,7 @@ classdef TaskVehiclePosition < Task
 
             obj.xdotbar = obj.feedbackGain*(robot.wTgv(1:3,4) - robot.wTv(1:3,4));
 
-            % Limit linear part while preserving the direction within the three-dimensional subvector.
+            % Optional velocity saturation is currently disabled.
             %obj.xdotbar = Saturate(obj.xdotbar, obj.maxLinearVelocity);
         end
 

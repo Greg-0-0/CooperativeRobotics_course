@@ -18,7 +18,7 @@ clc; clear; close all;
 %% Configure and initialize the simulation
 % dt is both the integration step and the nominal controller sample time.
 dt       = 0.005;
-endTime  = 50;
+endTime  = 75;
 
 % UvmsModel owns state and kinematics; UvmsSim updates that shared handle.
 robotModel = UvmsModel();
@@ -27,64 +27,64 @@ sim = UvmsSim(dt, robotModel, endTime);
 % Unity is used only as viewer/sensor endpoint; it is not the simulator.
 unity = UnityInterface("127.0.0.1");
 
-%% Define one action as a strict-priority stack of tasks
-% The first cell is the highest-priority task. Add safety tasks before the action objective when extending this exercise (for example, joint limits).
-task_tool = TaskTool(); % default task present in script
-task_vehicle_pos = TaskVehiclePosition(); % task from es1
-task_move_horizontal = TaskMoveHorizontal(); % task from es2 (did at home)
-task_move_horizontal_by_prof = TaskHorizontalPos(); % task from es2
-task_min_altitude = TaskMinAltitude(); % task from es3
+%% Define tasks, action membership and priority order
+% The action cells identify tasks active in each phase. Since a unified list is set below, its order defines strict priority.
+
+task_min_altitude = TaskMinAltitude();
 task_min_altitude.name = "min alt";
-task_alt_control = TaskAltitudeControl();
-task_alt_control.name = "alt ctrl";
+task_move_horizontal = TaskMoveHorizontal();
+task_vehicle_pos = TaskVehiclePosition();
 task_attitude_control = TaskAttitudeControl();
 task_attitude_control.name = "att ctrl";
 
-%move_tool_tasks = {task_tool}; % if we add this as well as lower priority
-%task, the vehicle tries to reach the rock, but the two tasks are against
-%each other. If we switch priority orders, then the behavior differs,
-%vehicle wants to go towards a certain position, but cannot and arm tries
-%to push towards the rock, in particular unitl the arm is stretched away
-%the vehicle can still move, but once its streched it blocks, arm needs
-%vehicle to move towards that direction (higher proority task)
-% if we change goal position it may be possible to make two tasks execute
-% together -> no contraddiction, however if no constraints of vehicle to
-% orientation there may be some problem and unlikely configuration, idea is
-% to keep vehicle horizontal, such as task_move_horizontal does
+% First Action (vehicle reaches goal position)
 safe_navigation = {task_min_altitude, task_move_horizontal, task_vehicle_pos, task_attitude_control};
-landing = {task_alt_control, task_move_horizontal, task_vehicle_pos};
-unified_task_list = {task_min_altitude, task_alt_control, task_move_horizontal, ...
-                    task_vehicle_pos, task_attitude_control};
 
-% if i add also the task for horizontal orientation the robot maintains
-% itself flat. If tool task is higher priority after arm stretches out,
-% then the robot starts to go down, even if it goes against vertical task
-% (not matching required vertical pos)
-% still arm stretches out, to avoid either provide adguate goal position,
-% but difficult to know, or create another task that ensure the arm stays
-% in a certain circle, or arm never goes below certain position wrt to
-% vehicle.
+task_strict_move_horizontal = TaskStrictMoveHorizontal(); % Keeps the vehicle z-axis vertical with full tilt-task activation.
+task_vehicle_alignment = TaskVehicleAlignment();
+task_nodule_distance = TaskNoduleDistance();
 
-% Actions are registered and selected by name; the task order still defines strict priority within each action.
+% Second Action (vehicle adjusts its orientation and position for manipulation phase)
+pose_adjustment = {task_min_altitude, task_strict_move_horizontal, task_vehicle_alignment, ...
+                    task_nodule_distance, task_vehicle_pos};
+
+task_alt_control = TaskAltitudeControl();
+task_alt_control.name = "alt ctrl";
+
+% Third Action (vehicle descends towards the seabed)
+landing = {task_alt_control, task_strict_move_horizontal, task_vehicle_alignment, ...
+            task_nodule_distance, task_vehicle_pos};
+
+task_stop = TaskStop();
+task_tool = TaskTool();
+
+% Fourth action: move the tool to the nodule while holding the vehicle stationary.
+fixed_based_manipulation = {task_stop, task_tool};
+
+
+unified_task_list = {task_stop, task_min_altitude, task_alt_control, task_strict_move_horizontal, task_move_horizontal, task_vehicle_alignment, ...
+                    task_nodule_distance, task_move_horizontal, task_vehicle_pos, task_tool, task_attitude_control};
+
+% Register the action memberships and the unified priority list.
 actionManager = ActionManager(robotModel);
 
 actionManager.addAction("safe navigation", safe_navigation);
+actionManager.addAction("pose adjustment", pose_adjustment);
 actionManager.addAction("landing", landing);
+actionManager.addAction("fixed based manipulation", fixed_based_manipulation);
 actionManager.addUnifyingTaskList(unified_task_list);
 actionManager.setCurrentAction("safe navigation");
 
-% The logger monitors the tasks belonging to the action selected above.
+% The logger monitors every task in the unified list.
 task_set = unified_task_list;
 
 
 %% Set desired poses
 % Positions are in metres and orientations are [roll pitch yaw] in radians. Both poses are expressed in the inertial/world frame.
-w_arm_goal_position = [50, 14, -25]';
+w_arm_goal_position = [12.2025, 37.3748, -39.8860]';
 w_arm_goal_orientation = [0, pi, pi/2];
-w_vehicle_goal_position = [50 14 -33]';
-w_vehicle_goal_orientation = [0, 0, 0];
-
-endFirstAction = 0;
+w_vehicle_goal_position = [10.5, 37.5, -38]';
+w_vehicle_goal_orientation = [0, -0.06, 0.5];
 
 % Store the goals as homogeneous transforms in the shared model.
 robotModel.setGoal(w_arm_goal_position, w_arm_goal_orientation, w_vehicle_goal_position, w_vehicle_goal_orientation);
@@ -95,7 +95,9 @@ logger = SimulationLogger(ceil(endTime/dt)+1, robotModel, task_set);
 %% Run the closed-loop kinematic simulation
 tic
 
-printed = 0;
+endFirstAction = 0;
+endSecondAction = 0;
+endThirdAction = 0;
 timePassedFromTransition = 0;
 
 for step = 1:sim.maxSteps
@@ -103,7 +105,7 @@ for step = 1:sim.maxSteps
     robotModel.altitude = unity.receiveAltitude(robotModel);
 
     % Update every task and solve the current strict-priority hierarchy.
-    [v_nu, q_dot] = actionManager.computeICAT(robotModel,endFirstAction,printed,timePassedFromTransition);
+    [v_nu, q_dot] = actionManager.computeICAT(robotModel,endFirstAction,endSecondAction, endThirdAction, timePassedFromTransition);
 
     % Integrate arm and vehicle velocities, then refresh all transforms.
     sim.step(v_nu, q_dot);
@@ -119,18 +121,33 @@ for step = 1:sim.maxSteps
         fprintf('t = %.2f s\n', sim.time);
         fprintf('alt = %.2f m\n', robotModel.altitude);
         fprintf('position error = %.2f m \n', norm(positionError));
-        printed = 0;
+        fprintf('Projection of norm of z axis over x and y directions: %.2f m\n', task_move_horizontal.proj_norm);
+        fprintf('Distance vehicle nodule: %.2f m\n', task_nodule_distance.nodule_dist);
     end
 
     % Keep the simulation synchronized with Unity's slower sensor update rate.
     SlowdownToRealtime(dt);
 
-    positionError = robotModel.wTv(1:3,4) - w_vehicle_goal_position;
-    if norm(positionError) < 0.5 & endFirstAction == 0
-        endFirstAction = 1;
-    end
-
-    if endFirstAction == 1
+    if endFirstAction == 0 & endSecondAction == 0 & endThirdAction == 0
+        positionError = robotModel.wTv(1:3,4) - w_vehicle_goal_position;
+        if norm(positionError) < 0.5
+            endFirstAction = 1;
+        end
+    elseif endFirstAction == 1 & endSecondAction == 0 & endThirdAction == 0
+        timePassedFromTransition = timePassedFromTransition + dt;
+        if task_nodule_distance.nodule_dist >= task_nodule_distance.min_dist && ...
+            task_nodule_distance.nodule_dist <= task_nodule_distance.max_dist && ...
+            abs(rad2deg(task_vehicle_alignment.theta)) < 1.0
+            endSecondAction = 1;
+            timePassedFromTransition = 0;
+        end
+    elseif endFirstAction == 1 & endSecondAction == 1 & endThirdAction == 0
+        timePassedFromTransition = timePassedFromTransition + dt;
+        if robotModel.altitude < 0.05 %0.01
+            endThirdAction = 1;
+            timePassedFromTransition = 0;
+        end
+    else
         timePassedFromTransition = timePassedFromTransition + dt;
     end
 end

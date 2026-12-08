@@ -78,7 +78,7 @@ classdef UvmsModel < handle
             % Initial arm configuration and vehicle pose used by the exercise.
             obj.q      = [-0.0031 0 0.0128 -1.2460 0.0137 0.0853 -pi/2]';
             %obj.eta    = [48.5 11.5 -33 0 0 0]';
-            obj.eta    = [50 13 -33 0 0 0]';
+            obj.eta    = [15, 34, -33 0 0 0]';
 
             % Initialize velocity and sensor state before they are read by the ActionManager, logger or asynchronous Unity interface.
             obj.q_dot    = zeros(size(obj.q));

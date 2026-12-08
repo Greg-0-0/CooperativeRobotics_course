@@ -4,16 +4,15 @@
 % value of the projection matrix.
 % It returns the new value of rho and the new value of the projection
 % matrix
-% Paramters:
+% Parameters:
 % - A, the activation matrix, must be a diagonal matrix of values smoothly
 % evolving from 0 to 1
 % - J, the Jacobian matrix of this task
 % - Qold, the projection matrix of the previous priority level
 % - rhoold, the previous computed rho
 % - xdot, the reference value of this task
-% - lambda, threshold, the two parameters used in the singular value
-% oriented regularization of A*J*Qold (see
-% SingularValueOrientedRegularization.m)
+% - lambda, threshold, the regularization parameters passed to RegPseudoInverse
+%   for A*J*Qold. RegPseudoInverse currently ignores lambda.
 %
 % Return values:
 % - Q, the new projection matrix

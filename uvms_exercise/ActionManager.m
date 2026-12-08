@@ -1,7 +1,7 @@
 classdef ActionManager < handle
     %ACTIONMANAGER Store actions and solve the active task-priority stack.
     %
-    % An action is represented by a cell array of Task objects. The order in the cell array defines strict priority: element 1 has the highest priority, and each following task uses only the motion left available by the tasks above it.
+    % An action is represented by a cell array of Task objects. If no unified task list is set, the action's cell order defines strict priority. With a unified task list, that list defines priority and the action stacks define task membership during phase transitions.
     %
     % The solver uses the UVMS system velocity convention
     %
@@ -10,14 +10,14 @@ classdef ActionManager < handle
     % where q_dot contains the arm joint velocities and v_nu contains the vehicle velocities expressed in the vehicle frame. Their dimensions are obtained from the robot model when the manager is constructed.
 
     properties (Access = private)
-        actions          % Dictionary: action name -> prioritized task stack.
+        actions          % Dictionary: action name -> task stack for that action.
         currentActionName (1,1) string = "" % Name of the active action.
         dofArm           % Number of manipulator degrees of freedom.
         dofVehicle       % Number of vehicle velocity degrees of freedom.
         dof              % Total dimension of ydot = [q_dot; v_nu].
         satMin           % [dof x 1] original lower system-velocity limits.
         satMax           % [dof x 1] original upper system-velocity limits.
-        unifiedTaskList
+        unifiedTaskList  % Shared priority order used when transitioning between actions.
         actionsTasks
     end
 
@@ -52,11 +52,11 @@ classdef ActionManager < handle
         end
 
         function addAction(obj, actionName, taskStack)
-            %ADDACTION Register a prioritized task stack under a unique name.
+            %ADDACTION Register a task stack under a unique name.
             %
             % Inputs:
             %   actionName - Non-empty string scalar used to identify the action in subsequent calls.
-            %   taskStack - 1-by-N cell array of Task objects, ordered from highest to lowest priority.
+            %   taskStack - 1-by-N cell array of Task objects. Its order defines priority when no unified task list is set.
             %
             % Output:
             %   None. This method updates obj.actions in place.
@@ -79,7 +79,7 @@ classdef ActionManager < handle
             obj.actions(actionName) = {taskStack};
         end
 
-        function [v_nu, q_dot] = computeICAT(obj, robot,endFirstAction,printed,timePassedFromTransition)
+        function [v_nu, q_dot] = computeICAT(obj, robot, endFirstAction, endSecondAction, endThirdAction, timePassedFromTransition)
             %COMPUTEICAT Compute arm and vehicle velocity references.
             %
             % Input:
@@ -95,7 +95,7 @@ classdef ActionManager < handle
                 error('ActionManager:NoActiveAction', 'Select an action before calling computeICAT.');
             end
 
-            % Select the prioritized list associated with the active action.
+            % Use the unified priority list when configured; otherwise use the active action's task stack.
             if ~isempty(obj.unifiedTaskList)
                 tasks = obj.unifiedTaskList;
             else
@@ -107,34 +107,57 @@ classdef ActionManager < handle
                 tasks{i}.updateReference(robot);
                 tasks{i}.updateJacobian(robot);
                 tasks{i}.updateActivation(robot);
+
                 if ~isempty(obj.unifiedTaskList)
                     firstActionTasks = obj.actions{"safe navigation"};
-                    secondActionTasks = obj.actions{"landing"};
-                    if ~any(cellfun(@(item) item == tasks{i}, firstActionTasks))
-                        if any(cellfun(@(item) item == tasks{i}, secondActionTasks))
-                            if endFirstAction == 0
-                                tasks{i}.A = zeros(size(tasks{i}.A));
-                            else
-                                w = IncreasingBellShapedFunction(0,2,0,1,timePassedFromTransition);
-                                tasks{i}.A = tasks{i}.A*w;
-                                if printed == 0
-                                    printed = 1;
-                                    %fprintf("task increased: %s, activation value: %.2f",tasks{i}.name,tasks{i}.A(1,1));
-                                end
-                            end
+                    secondActionTasks = obj.actions{"pose adjustment"};
+                    thirdActionTasks = obj.actions{"landing"};
+                    fourthActionTasks = obj.actions{"fixed based manipulation"};
+
+                    if endFirstAction == 0
+                        if ~any(cellfun(@(item) item == tasks{i}, firstActionTasks))
+                            tasks{i}.A = zeros(size(tasks{i}.A));
+                        end
+                    elseif  endSecondAction == 0
+                        if any(cellfun(@(item) item == tasks{i}, secondActionTasks)) && ...
+                            ~any(cellfun(@(item) item == tasks{i}, firstActionTasks))
+                            w = IncreasingBellShapedFunction(0,2,0,1,timePassedFromTransition);
+                            tasks{i}.A = tasks{i}.A*w;
+                        elseif ~any(cellfun(@(item) item == tasks{i}, secondActionTasks))&& ...
+                            any(cellfun(@(item) item == tasks{i}, firstActionTasks))
+                            w = DecreasingBellShapedFunction(0,2,0,1,timePassedFromTransition);
+                            tasks{i}.A = tasks{i}.A*w;
+                        elseif ~any(cellfun(@(item) item == tasks{i}, secondActionTasks)) && ...
+                            ~any(cellfun(@(item) item == tasks{i}, firstActionTasks))
+                            tasks{i}.A = zeros(size(tasks{i}.A));
+                        end
+                    elseif  endThirdAction == 0
+                        if any(cellfun(@(item) item == tasks{i}, thirdActionTasks)) && ...
+                            ~any(cellfun(@(item) item == tasks{i}, secondActionTasks))
+                            w = IncreasingBellShapedFunction(0,2,0,1,timePassedFromTransition);
+                            tasks{i}.A = tasks{i}.A*w;
+                        elseif ~any(cellfun(@(item) item == tasks{i}, thirdActionTasks)) && ...
+                            any(cellfun(@(item) item == tasks{i}, secondActionTasks))
+                            w = DecreasingBellShapedFunction(0,2,0,1,timePassedFromTransition);
+                            tasks{i}.A = tasks{i}.A*w;
+                        elseif ~any(cellfun(@(item) item == tasks{i}, thirdActionTasks)) && ...
+                            ~any(cellfun(@(item) item == tasks{i}, secondActionTasks))
+                            tasks{i}.A = zeros(size(tasks{i}.A));
                         end
                     else
-                        if ~any(cellfun(@(item) item == tasks{i}, secondActionTasks)) 
-                            if endFirstAction == 1
-                                w = DecreasingBellShapedFunction(0,2,0,1,timePassedFromTransition);
-                                tasks{i}.A = tasks{i}.A*w;
-                                if printed == 0
-                                    printed = 1;
-                                    %fprintf("task decreased: %s, actiavtion value: %.2f",tasks{i}.name,tasks{i}.A(1,1));
-                                end
-                            end
+                        if any(cellfun(@(item) item == tasks{i}, fourthActionTasks)) && ...
+                            ~any(cellfun(@(item) item == tasks{i}, thirdActionTasks))
+                            tasks{i}.A = eye(size(tasks{i}.A));
+                        elseif ~any(cellfun(@(item) item == tasks{i}, fourthActionTasks)) && ...
+                            any(cellfun(@(item) item == tasks{i}, thirdActionTasks))
+                            w = DecreasingBellShapedFunction(0,2,0,1,timePassedFromTransition);
+                            tasks{i}.A = tasks{i}.A*w;
+                        elseif ~any(cellfun(@(item) item == tasks{i}, fourthActionTasks)) && ...
+                            ~any(cellfun(@(item) item == tasks{i}, thirdActionTasks))
+                            tasks{i}.A = zeros(size(tasks{i}.A));
                         end
                     end
+
                 end
             end
 

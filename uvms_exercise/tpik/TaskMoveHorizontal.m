@@ -1,45 +1,44 @@
 classdef TaskMoveHorizontal < Task
-    %TASKTOOL Six-dimensional Cartesian pose task for the UVMS tool.
+    %TASKMOVEHORIZONTAL Keep the vehicle's z axis aligned with world vertical.
     %
-    % The task drives the tool frame vTt toward the goal frame vTg. Both frames are expressed relative to the vehicle, so the resulting error, reference velocity and Jacobian use a consistent vehicle-frame representation. All six components are permanently active.
+    % The two task components constrain vehicle tilt while leaving yaw free.
 
     properties
-        feedbackGain = 0.2        % Proportional gain that converts Cartesian error into a velocity reference [1/s].
-        maxAngularVelocity = 0.2  % Maximum absolute component of the angular velocity reference [rad/s].
-        maxLinearVelocity = 0.2   % Maximum absolute component of the linear velocity reference [m/s].
+        feedbackGain = 0.2        % Proportional tilt-error gain [1/s].
+        maxAngularVelocity = 0.2  % Unused angular-velocity limit; saturation is currently disabled [rad/s].
+        maxLinearVelocity = 0.2   % Unused; this task does not command linear velocity.
+        proj_norm
+        delta = 0.05
+        max_proj_norm = 0.2
     end
 
     methods
         function updateReference(obj, robot)
-            %UPDATEREFERENCE Build a bounded Cartesian feedback velocity.
+            %UPDATEREFERENCE Compute rates for the vehicle z-axis projections.
             %
             % Input:
-            %   robot - UvmsModel with current tool transform robot.vTt and desired tool transform robot.vTg.
+            %   robot - UvmsModel providing the current vehicle orientation.
             %
             % Output:
-            %   None. Updates obj.xdotbar as [angular; linear] velocity, expressed in the vehicle frame.
+            %   None. Updates the desired rates of the vehicle z-axis projections onto world x and y.
 
-            % x(c) is the misalignment of z vehicle vector wrt z-axis world frame,
-            % expressed as projection of z vector on x and y axes of world
-            % frame. The goal is considered to have misalignment zero,
-            % however, when updating the activation function, the 0.2
-            % constraint will be considered.
+            % The vehicle z-axis projections onto world x and y measure tilt.
             obj.xdotbar = -obj.feedbackGain*[robot.wTv(1,3); robot.wTv(2,3)];
-
-            % Limit angular and linear parts independently while preserving the direction within each three-dimensional subvector.
+            obj.proj_norm = norm([robot.wTv(1,3); robot.wTv(2,3)]);
+            % Saturation is currently disabled.
             %obj.xdotbar = Saturate(obj.xdotbar, obj.maxAngularVelocity);
         end
 
         function updateJacobian(obj, robot)
-            %UPDATEJACOBIAN Build the tool Jacobian for arm and vehicle motion.
+            %UPDATEJACOBIAN Map system velocity to the two tilt rates.
             %
             % Input:
-            %   robot - UvmsModel providing q and the transforms vTb, vTe, vTt and eTt.
+            %   robot - UvmsModel providing the current vehicle orientation.
             %
             % Output:
-            %   None. Updates obj.J, a [6x13] matrix with columns ordered as [seven arm joints, six vehicle velocities]. Rows follow the [angular; linear] convention used by obj.xdotbar.
+            %   None. Updates obj.J, a [2x13] task Jacobian.
 
-            % Vehicle motion affects the tool both directly and through the lever arm from the vehicle origin to the tool position.
+            % Vehicle angular velocity changes the world-frame tilt projections.
             J_1 = [zeros(1,10) -robot.wTv(1,2) robot.wTv(1,1) 0];
             J_2 = [zeros(1,10) -robot.wTv(2,2) robot.wTv(2,1) 0];
 
@@ -48,26 +47,14 @@ classdef TaskMoveHorizontal < Task
         end
 
         function updateActivation(obj, robot)
-            %UPDATEACTIVATION Keep all Cartesian components fully active.
+            %UPDATEACTIVATION Activate the tilt constraint as its error grows.
             %
             % Input:
             %   robot - UvmsModel (unused; retained for the common Task API).
             %
             % Output:
-            %   None. Sets obj.A to the [6x6] identity matrix.
-            %#ok<INUSD>
-            x = [robot.wTv(1,3) robot.wTv(2,3)];
-            x_norm = norm(x);
-            delta = 0.05;
-            s = (x_norm - (0.2-delta))/delta;
-
-            if x_norm > 0.2
-                obj.A = eye(2);
-            elseif x_norm <= 0.2 && x_norm >= (0.2 - delta)
-                obj.A = eye(2)*s;
-            else
-                obj.A = zeros(2);
-            end
+            %   None. Sets obj.A to a scaled [2x2] identity matrix.
+            obj.A = eye(2)*IncreasingBellShapedFunction(obj.max_proj_norm - obj.delta, obj.max_proj_norm, 0, 1, obj.proj_norm);
         end
     end
 end

@@ -8,8 +8,8 @@ classdef Task < handle
     % Before each task-priority inversion, the task must update its desired reference rate xdotbar, Jacobian J and diagonal activation matrix A.
     % Activation values vary from 0 (inactive) to 1 (fully active).
     %
-    % Each task also owns the parameters used by the regularized inverse:
-    %   - lambda requests the maximum damping for weak singular directions;
+    % Each task also owns parameters passed to the regularized inverse:
+    %   - lambda is retained in the interface but is currently unused by RegPseudoInverse;
     %   - threshold defines the singular-value region where damping is active. Values above the threshold are left unregularized, while smaller values receive a smoothly increasing damping contribution;
     %   - gain weights the penalty on control directions already constrained by higher-priority tasks. A larger value reinforces priority preservation, but may also make the inverse more conservative.
 

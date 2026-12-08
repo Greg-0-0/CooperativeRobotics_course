@@ -1,19 +1,19 @@
 classdef TaskMinAltitude < Task
-    %TASKMINALTITUDE Keep the vehicle above a minimum measured altitude.
+    %TASKMINALTITUDE Keep the vehicle above a minimum altitude.
     %
-    % The task controls world-vertical vehicle velocity using the vehicle-frame twist. It remains inactive until a finite altitude measurement is available.
+    % The task drives toward v_height_min + delta and fades out as that target is reached.
 
     properties
-        feedbackGain = 0.2        % Proportional gain 
-        maxLinearVelocity = 0.2   % Maximum absolute component of the linear velocity reference [m/s].
+        feedbackGain = 0.2        % Proportional altitude-error gain [1/s].
+        maxLinearVelocity = 0.2   % Reserved velocity limit; saturation is currently disabled.
         v_height
         v_height_min = 1.0;
-        delta = 0.5; %from 1.0 to 1.5 in activation function i have the transition
+        delta = 0.5               % Activation transition width [m].
     end
 
     methods
         function updateReference(obj, robot)
-            %UPDATEREFERENCE Build a bounded Cartesian feedback velocity.
+            %UPDATEREFERENCE Compute the desired vertical velocity from altitude error.
             %
             % Input:
             %   robot - UvmsModel containing the current altitude measurement.
@@ -23,9 +23,7 @@ classdef TaskMinAltitude < Task
             obj.v_height = robot.altitude;
 
             if ~isscalar(obj.v_height) || ~isfinite(obj.v_height)
-                % checking if altitude value is not Nan (since sensors may
-                % not provide data immediatley after the start of the
-                % simulation)
+                % No velocity reference is generated until altitude is finite.
                 obj.xdotbar = 0;
                 return
             end
@@ -35,18 +33,16 @@ classdef TaskMinAltitude < Task
         end
 
         function updateJacobian(obj, robot)
-            %UPDATEJACOBIAN Build the tool Jacobian for arm and vehicle motion.
+            %UPDATEJACOBIAN Map vehicle translation to world-vertical velocity.
             %
             % Input:
-            %   robot - UvmsModel providing q and the vehicle orientation.
+            %   robot - UvmsModel providing the vehicle orientation.
             %
             % Output:
-            %   None. Updates obj.J, a [1x13] row mapping system velocities to world-vertical vehicle velocity.
+            %   None. Updates obj.J, a [1x13] row mapping system velocity to world-vertical velocity.
             
             if ~isscalar(obj.v_height) || ~isfinite(obj.v_height)
-                % checking if altitude value is not Nan(since sensors may
-                % not provide data immediatley after the start of the
-                % simulation)
+                % No altitude rate can be computed without a finite measurement.
                 obj.J = zeros(1, numel(robot.q) + 6);
             elseif obj.v_height < (obj.v_height_min + obj.delta)
                 obj.J = [zeros(1,numel(robot.q)) robot.wTv(3,1) robot.wTv(3,2) robot.wTv(3,3) zeros(1,3)];
@@ -56,7 +52,7 @@ classdef TaskMinAltitude < Task
         end
 
         function updateActivation(obj, robot)
-            %UPDATEACTIVATION Activate altitude correction near the minimum.
+            %UPDATEACTIVATION Fade out altitude correction near the target.
             %
             % Input:
             %   robot - UvmsModel (unused; retained for the common Task API).
@@ -64,9 +60,7 @@ classdef TaskMinAltitude < Task
             % Output:
             %   None. Updates obj.A, a [1x1] altitude activation.
             if ~isscalar(obj.v_height) || ~isfinite(obj.v_height)
-                % checking if altitude value is not Nan(since sensors may
-                % not provide data immediatley after the start of the
-                % simulation)
+                % Keep the task inactive until altitude is available.
                 obj.A = 0;
             else
                 obj.A = DecreasingBellShapedFunction(obj.v_height_min, obj.v_height_min + obj.delta, 0, 1, obj.v_height);

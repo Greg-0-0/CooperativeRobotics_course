@@ -2,9 +2,9 @@
 % 
 % This function computes the pseudo inverse of X, performing a singular
 % value oriented regularization.
-% It uses the two parameters lambda and threshold to compute a bell shaped
-% regularizing factor. No regularization occurs if the singular value is
-% above the threshold value.
+% The regularization factor decreases from threshold/100 to zero as the
+% singular value increases from zero to threshold. Singular values at or
+% above threshold are not regularized. The lambda input is currently unused.
 % 
 % Return values:
 % - Xinv the computed regularized pseudo inverse
