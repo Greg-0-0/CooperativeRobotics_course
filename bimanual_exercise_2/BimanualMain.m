@@ -74,20 +74,23 @@ moveObjectRightArmCoopTasks = { constrainedRightToolVel, rightJointLimitsTask, r
 stopLeftArmTasks = { leftEEMinAltTask, stopLeftArmTask};
 stopRightArmTasks = { rightEEMinAltTask, stopRightArmTask};
 
-actionManagerLeftArm = ActionManagerLeftArm(bimanualSystem);
-actionManagerRightArm = ActionManagerRightArm(bimanualSystem);
+actionManagerLeftArmCoop = ActionManagerLeftArmCoop(bimanualSystem);
+actionManagerRightArmCoop = ActionManagerRightArmCoop(bimanualSystem);
+actionManagerLeftArmNonCoop = ActionManagerLeftArmNonCoop(bimanualSystem);
+actionManagerRightArmNonCoop = ActionManagerRightArmNonCoop(bimanualSystem);
 
-actionManagerLeftArm.addAction("go to object", goToObjectLeftArmTasks);
-actionManagerLeftArm.addAction("move the object with non cooperative velocities", moveObjectLeftArmNonCoopTasks);
-actionManagerLeftArm.addAction("move the object with cooperative velocities", moveObjectLeftArmCoopTasks);
-actionManagerLeftArm.addAction("stop the motion", stopLeftArmTasks);
-actionManagerLeftArm.setCurrentAction("go to object");
 
-actionManagerRightArm.addAction("go to object", goToObjectRightArmTasks);
-actionManagerRightArm.addAction("move the object with non cooperative velocities", moveObjectRightArmNonCoopTasks);
-actionManagerRightArm.addAction("move the object with cooperative velocities", moveObjectRightArmCoopTasks);
-actionManagerRightArm.addAction("stop the motion", stopRightArmTasks);
-actionManagerRightArm.setCurrentAction("go to object");
+actionManagerLeftArmCoop.addAction("go to object", goToObjectLeftArmTasks);
+actionManagerLeftArmCoop.addAction("move the object with non cooperative velocities", moveObjectLeftArmNonCoopTasks);
+actionManagerLeftArmCoop.addAction("move the object with cooperative velocities", moveObjectLeftArmCoopTasks);
+actionManagerLeftArmCoop.addAction("stop the motion", stopLeftArmTasks);
+actionManagerLeftArmCoop.setCurrentAction("go to object");
+
+actionManagerRightArmCoop.addAction("go to object", goToObjectRightArmTasks);
+actionManagerRightArmCoop.addAction("move the object with non cooperative velocities", moveObjectRightArmNonCoopTasks);
+actionManagerRightArmCoop.addAction("move the object with cooperative velocities", moveObjectRightArmCoopTasks);
+actionManagerRightArmCoop.addAction("stop the motion", stopRightArmTasks);
+actionManagerRightArmCoop.setCurrentAction("go to object");
 
 %% Initialize communication and logging
 robotUDP = UDPInterface(realRobot);
@@ -111,8 +114,8 @@ for step = 1:bimanualSystem.maxSteps
     xdotbar_obj_b = ReferenceGenerator(rightArm.wTt, rightArm.wTo);
 
     % Update the active tasks and solve their strict-priority hierarchy.
-    q_dot_left_arm = actionManagerLeftArm.computeICAT(endFirstAction, endSecondAction);
-    q_dot_right_arm = actionManagerRightArm.computeICAT(endFirstAction, endSecondAction);
+    q_dot_left_arm = actionManagerLeftArmCoop.computeICAT(endFirstAction, endSecondAction);
+    q_dot_right_arm = actionManagerRightArmCoop.computeICAT(endFirstAction, endSecondAction);
 
     q_dot = [q_dot_left_arm; q_dot_right_arm];
 

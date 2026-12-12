@@ -1,4 +1,4 @@
-classdef ActionManagerLeftArm < handle
+classdef ActionManagerLeftArmCoop < handle
     %ACTIONMANAGER Store named actions and solve the active bimanual task hierarchy.
     %
     % An action is a cell array of Task objects ordered from highest to lowest priority. Actions are registered and selected by descriptive string names rather than numeric indices.
@@ -19,7 +19,7 @@ classdef ActionManagerLeftArm < handle
     end
 
     methods
-        function obj = ActionManagerLeftArm(bimanualSystem)
+        function obj = ActionManagerLeftArmCoop(bimanualSystem)
             %ACTIONMANAGER Construct an empty action library for a bimanual system.
             %
             % Input:
