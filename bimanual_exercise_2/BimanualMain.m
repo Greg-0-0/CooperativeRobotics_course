@@ -1,5 +1,6 @@
 function BimanualMain()
 %BIMANUALMAIN Assemble and run the two-Panda task-priority simulation.
+%Exercise 3.
 %
 % The control vector is q_dot = [q_dot_left; q_dot_right]. At every sample the active task hierarchy computes this fourteen-dimensional reference, BimanualSim integrates it, UDPInterface sends the resulting state or command, and SimulationLogger stores the signals required for analysis.
 %% Make exercise dependencies visible to MATLAB
