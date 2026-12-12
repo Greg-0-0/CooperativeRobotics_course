@@ -1,4 +1,5 @@
     %% ROBUST UVMS TASK-PRIORITY EXERCISE
+%Exercise 1.
 % This script assembles the main blocks of the control architecture:
 %
 %   task definitions -> ActionManager/iCAT -> kinematic simulator -> Unity
