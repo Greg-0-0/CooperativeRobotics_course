@@ -41,7 +41,7 @@ leftArm.setGoal(objectPosition, objectOrientation, toolGoalPositionLeftArm, init
 rightArm.setGoal(objectPosition, objectOrientation, toolGoalPositionRightArm, initialToolRotationRightArm*RPYToRotationMatrix(0, psi, 0));
 
 % The object goal is used after the initial approach to define the cooperative transport goal.
-wTog = [RPYToRotationMatrix(0, 0, 0) [0.60; 0.40; 0.48]; 0 0 0 1];
+wTog = [RPYToRotationMatrix(0, 0, 0) [0.65; -0.35; 0.28]; 0 0 0 1];
 leftArm.setObjectGoal(wTog);
 rightArm.setObjectGoal(wTog);
 
@@ -70,7 +70,7 @@ moveObjectTasks = { bimanualRigidConstraintTask, rightJointLimitsTask, leftJoint
 stopArmsTasks = { leftEEMinAltTask, rightEEMinAltTask, stopTask};
 
 unified_task_list = { bimanualRigidConstraintTask, rightJointLimitsTask, leftJointLimitsTask, rightEEMinAltTask, ...
-                    leftEEMinAltTask, leftManipulabilityTask, rightManipulabilityTask, leftToolTask, rightToolTask };
+                    leftEEMinAltTask, leftManipulabilityTask, rightManipulabilityTask, leftToolTask, rightToolTask, stopTask };
 
 actionManager = ActionManager(bimanualSystem);
 actionManager.addUnifyingTaskList(unified_task_list);
