@@ -74,31 +74,45 @@ moveObjectRightArmCoopTasks = { constrainedRightToolVel, rightJointLimitsTask, r
 stopLeftArmTasks = { leftEEMinAltTask, stopLeftArmTask};
 stopRightArmTasks = { rightEEMinAltTask, stopRightArmTask};
 
+
+leftArmUnifiedTaskList = { constrainedLeftToolVel, leftJointLimitsTask, leftEEMinAltTask, leftManipulabilityTask, ...
+                          leftToolTask, stopLeftArmTask };
+rightArmUnifiedTaskList = { constrainedRightToolVel, rightJointLimitsTask, rightEEMinAltTask, rightManipulabilityTask, ...
+                           rightToolTask, stopRightArmTask };
+
+
 actionManagerLeftArmCoop = ActionManagerLeftArmCoop(bimanualSystem);
 actionManagerRightArmCoop = ActionManagerRightArmCoop(bimanualSystem);
 actionManagerLeftArmNonCoop = ActionManagerLeftArmNonCoop(bimanualSystem);
 actionManagerRightArmNonCoop = ActionManagerRightArmNonCoop(bimanualSystem);
 
+actionManagerLeftArmCoop.addUnifyingTaskList(leftArmUnifiedTaskList);
+actionManagerRightArmCoop.addUnifyingTaskList(rightArmUnifiedTaskList);
 
 actionManagerLeftArmCoop.addAction("go to object", goToObjectLeftArmTasks);
-actionManagerLeftArmCoop.addAction("move the object with non cooperative velocities", moveObjectLeftArmNonCoopTasks);
 actionManagerLeftArmCoop.addAction("move the object with cooperative velocities", moveObjectLeftArmCoopTasks);
 actionManagerLeftArmCoop.addAction("stop the motion", stopLeftArmTasks);
 actionManagerLeftArmCoop.setCurrentAction("go to object");
 
 actionManagerRightArmCoop.addAction("go to object", goToObjectRightArmTasks);
-actionManagerRightArmCoop.addAction("move the object with non cooperative velocities", moveObjectRightArmNonCoopTasks);
 actionManagerRightArmCoop.addAction("move the object with cooperative velocities", moveObjectRightArmCoopTasks);
 actionManagerRightArmCoop.addAction("stop the motion", stopRightArmTasks);
 actionManagerRightArmCoop.setCurrentAction("go to object");
+
+actionManagerLeftArmNonCoop.addAction("move the object with non cooperative velocities", moveObjectLeftArmNonCoopTasks);
+actionManagerLeftArmNonCoop.setCurrentAction("move the object with non cooperative velocities");
+
+actionManagerRightArmNonCoop.addAction("move the object with non cooperative velocities", moveObjectRightArmNonCoopTasks);
+actionManagerRightArmNonCoop.setCurrentAction("move the object with non cooperative velocities");
 
 %% Initialize communication and logging
 robotUDP = UDPInterface(realRobot);
 logger = SimulationLogger(bimanualSystem, goToObjectLeftArmTasks, goToObjectRightArmTasks);
 
 %% Run the closed-loop kinematic simulation
-endFirstAction = 0;
-endSecondAction = 0;
+endFirstAction = 0; % Reaching tool grasping positions.
+endSecondAction = 0; % Computing non cooperative velocities using the Reference Generator.
+mu_0 = 0.01; % Zero weight to compute cooperative velocites
 
 tic
 for step = 1:bimanualSystem.maxSteps
@@ -110,10 +124,86 @@ for step = 1:bimanualSystem.maxSteps
         bimanualSystem.updateKinematics();
     end
 
-    xdotbar_obj_a = ReferenceGenerator(leftArm.wTt, leftArm.wTo);
-    xdotbar_obj_b = ReferenceGenerator(rightArm.wTt, rightArm.wTo);
+    % Computing linear and angular errors of tool with respect to goal position to change action.
+    [angErrorLeftArm, linErrorLeftArm] = CartesianError(leftArm.wTg, leftArm.wTt);
+    [angErrorRightArm, linErrorRightArm] = CartesianError(rightArm.wTg, rightArm.wTt);
 
-    % Update the active tasks and solve their strict-priority hierarchy.
+    % Checking execution phase and triggering corresponding action.
+    if endFirstAction == 0 && endSecondAction == 0
+        if norm(linErrorLeftArm) < 0.05 && norm(linErrorRightArm) < 0.05 && ...
+            norm(angErrorLeftArm) < deg2rad(1) && norm(angErrorRightArm) < deg2rad(1)
+            endFirstAction = 1;
+
+            % Capture each grasp transform after the tools have reached the object.
+            ltTo = leftArm.wTt \ leftArm.wTo;
+            rtTo = rightArm.wTt \ rightArm.wTo;
+
+            % Updating manipulators goal.
+            leftArm_wTg = leftArm.wTog / ltTo; % wTog*inv(tTo) = wTog*oTt = wTt(new goal position for the tool)
+            rightArm_wTg = rightArm.wTog / rtTo;
+
+            leftArm.setGoal(wTog(1:3,4),wTog(1:3,1:3),leftArm_wTg(1:3,4),leftArm_wTg(1:3,1:3));
+            rightArm.setGoal(wTog(1:3,4),wTog(1:3,1:3),rightArm_wTg(1:3,4),rightArm_wTg(1:3,1:3));
+            fprintf('End first action: grasp transforms captured; cooperative transport begins.\n');
+        end
+    elseif endFirstAction == 1 && endSecondAction == 0
+        if norm(linErrorLeftArm) < 0.05 && norm(linErrorRightArm) < 0.05 && ...
+            norm(angErrorLeftArm) < deg2rad(1) && norm(angErrorRightArm) < deg2rad(1)
+            endSecondAction = 1;
+            fprintf('End second action: goal reached; stop task activated.\n');
+        end
+        % Computing desired object velocities for both tools considered separately.
+        xdotbar_obj_lt = ReferenceGenerator(leftArm.wTt, ltTo, leftArm.wTog);
+        xdotbar_obj_rt = ReferenceGenerator(rightArm.wTt, rtTo, rightArm.wTog);
+
+        % Computing Rigid Body Jacobians from tools to object center.
+        ltBo = [eye(3) zeros(3,3);
+                -skew(leftArm.wTt(1:3,1:3)*ltTo(1:3,4)) eye(3)];
+        rtBo = [eye(3) zeros(3,3);
+                -skew(rightArm.wTt(1:3,1:3)*rtTo(1:3,4)) eye(3)];
+        
+        % Updating reference rate and jacobian for each tool task.
+        leftToolTask.updateNonCoopVelData(xdotbar_obj_lt, ltBo, 1);
+        rightToolTask.updateNonCoopVelData(xdotbar_obj_rt, rtBo, 1);
+
+        % Computing the y_dot of the non cooperative velocities.
+        q_dot_left_arm = actionManagerLeftArmNonCoop.computeICAT();
+        q_dot_right_arm = actionManagerRightArmNonCoop.computeICAT();
+
+        % Computing non cooperative velocities. They are not applied (no step call),
+        %  but they are used to compute cooperative ones.
+        ltJw = leftToolTask.getJacobian();
+        rtJw = rightToolTask.getJacobian();
+        xdot_lt = ltJw * q_dot_left_arm;
+        xdot_rt = rtJw * q_dot_right_arm;
+
+        % Cooperative velocities obtained through weighted sum.
+        % 1. Computing H matrices.
+        [ltJwpinv p] = RegPseudoInverse(ltJw, 1e-4, 0.01);
+        [rtJwpinv p] = RegPseudoInverse(rtJw, 1e-4, 0.01);
+        ltH = ltJw * ltJwpinv;
+        rtH = rtJw * rtJwpinv;
+        % 2. Computing weights.
+        mu_lt = mu_0 + norm(xdotbar_obj_lt-xdot_lt)^2;
+        mu_rt = mu_0 + norm(xdotbar_obj_rt-xdot_rt)^2;
+        % 3. Cooperative velocities.
+        xdotcap = (1/(mu_lt+mu_rt)) * ((mu_lt * xdot_lt) + (mu_rt * xdot_rt));
+
+        % Computing feasible cooperative velocities.
+        % 1. Computing Cartesian Constraint matrix C and matrix to span feasible velocities space.
+        C = [ltH -rtH];
+        lrtH = [ltH zeros(6,6); zeros(6,6) rtH];
+        % 2. Feasible cooperative velocities.
+        xtildedot = lrtH * (eye(12) - RegPseudoInverse(C, 1e-4, 0.01)*C) * [xdotcap; xdotcap];
+        xtildedot_lt = xtildedot(1:6);
+        xtildedot_rt = xtildedot(7:12);
+        
+        % Updating cooperative velocities and rigid body jacobian for Constrained Velocity task.
+        constrainedLeftToolVel.updateCoopVelData(xtildedot_lt,ltBo);
+        constrainedRightToolVel.updateCoopVelData(xtildedot_rt,rtBo);
+    end
+
+    % Computing the y_dot.
     q_dot_left_arm = actionManagerLeftArmCoop.computeICAT(endFirstAction, endSecondAction);
     q_dot_right_arm = actionManagerRightArmCoop.computeICAT(endFirstAction, endSecondAction);
 
@@ -129,40 +219,6 @@ for step = 1:bimanualSystem.maxSteps
     if mod(step, round(1/dt)) == 0
         fprintf('t = %.2f s\n', bimanualSystem.time);
     end
-
-    %{
-    positionErrorLeftArm = leftArm.wTt(1:3,4) - leftArm.wTg(1:3,4);
-    positionErrorRighttArm = rightArm.wTt(1:3,4) - rightArm.wTg(1:3,4);
-    orientationErrorLeftArm = RotationMatrixToRPY(leftArm.wTt(1:3,1:3)'*leftArm.wTg(1:3,1:3));
-    orientationErrorRightArm = RotationMatrixToRPY(rightArm.wTt(1:3,1:3)'*rightArm.wTg(1:3,1:3));
-
-    if endFirstAction == 0
-        if norm(positionErrorLeftArm) < 0.05 && norm(positionErrorRighttArm) < 0.05 && ...
-             norm(orientationErrorLeftArm) < deg2rad(1) && norm(orientationErrorRightArm) < deg2rad(1)
-            endFirstAction = 1;
-
-            % Computing transforms of center object wrt arms' tools to build Rigid Body Jacobian
-            bimanualRigidConstraintTask.computeObjectToolFrme();
-
-            % Updating goals
-            ltTo = leftArm.wTt \ leftArm.wTo; % inv(wTt)*wTo = tTw*wTo = tTo
-            rtTo = rightArm.wTt \ rightArm.wTo;
-
-            leftArm_wTg = leftArm.wTog / ltTo; % wTog*inv(tTo) = wTog*oTt = wTt(new goal position for the tool)
-            rightArm_wTg = rightArm.wTog / rtTo;
-
-            leftArm.setGoal(wTog(1:3,4),wTog(1:3,1:3),leftArm_wTg(1:3,4),leftArm_wTg(1:3,1:3));
-            rightArm.setGoal(wTog(1:3,4),wTog(1:3,1:3),rightArm_wTg(1:3,4),rightArm_wTg(1:3,1:3));
-            fprintf('End first action.\n');
-        end
-    elseif endSecondAction == 0
-        if norm(positionErrorLeftArm) < 0.02 && norm(positionErrorRighttArm) < 0.02 && ...
-            norm(orientationErrorLeftArm) < deg2rad(2) && norm(orientationErrorRightArm) < deg2rad(2)
-            endSecondAction = 1;
-            fprintf('End second action.\n');
-        end
-    end
-    %}
 
     SlowdownToRealtime(dt);
 end

@@ -9,7 +9,6 @@ classdef ActionManagerRightArmNonCoop < handle
         dof                                  % Total number of controlled joints in both arms.
         satMin                               % [dof x 1] original lower joint-velocity limits.
         satMax                               % [dof x 1] original upper joint-velocity limits.
-        unifiedTaskList
     end
 
     properties (Constant, Access = private)
@@ -58,7 +57,7 @@ classdef ActionManagerRightArmNonCoop < handle
             obj.actions(actionName) = {taskStack};
         end
 
-        function q_dot = computeICAT(obj, endFirstAction, endSecondAction)
+        function q_dot = computeICAT(obj)
             %COMPUTEICAT Compute the joint-velocity references for the active action.
             %
             % Output:
@@ -67,44 +66,12 @@ classdef ActionManagerRightArmNonCoop < handle
                 error('ActionManager:NoActiveAction', 'Select an action before calling computeICAT.');
             end
 
-            if ~isempty(obj.unifiedTaskList)
-                tasks = obj.unifiedTaskList;
-            else
-                tasks = obj.actions{obj.currentActionName};
-            end
+            tasks = obj.actions{obj.currentActionName};
 
             for i = 1:length(tasks)
                 tasks{i}.updateReference();
                 tasks{i}.updateJacobian();
                 tasks{i}.updateActivation();
-                
-                if ~isempty(obj.unifiedTaskList)
-                    firstActionTasks = obj.actions{"go to object"};
-                    secondActionTasks = obj.actions{"move the object"};
-                    thirdActionTasks = obj.actions{"stop the motion"};
-
-                    if endFirstAction == 0
-                        if ~any(cellfun(@(item) item == tasks{i}, firstActionTasks))
-                            tasks{i}.A = zeros(size(tasks{i}.A));                            
-                        end
-                    elseif  endSecondAction == 0
-                        if any(cellfun(@(item) item == tasks{i}, secondActionTasks)) && ...
-                            ~any(cellfun(@(item) item == tasks{i}, firstActionTasks))
-                            tasks{i}.A = eye(size(tasks{i}.A));
-                        elseif ~any(cellfun(@(item) item == tasks{i}, secondActionTasks))
-                            tasks{i}.A = zeros(size(tasks{i}.A));
-                        end
-                    else
-                        if any(cellfun(@(item) item == tasks{i}, thirdActionTasks)) && ...
-                            ~any(cellfun(@(item) item == tasks{i}, secondActionTasks))
-                            tasks{i}.A = eye(size(tasks{i}.A));
-                        elseif ~any(cellfun(@(item) item == tasks{i}, thirdActionTasks))
-                            tasks{i}.A = zeros(size(tasks{i}.A));
-                        end
-                    end
-
-                end
-                
             end
 
             % Each priority receives only the velocity range left available by the tasks above it. A single scaling factor is applied to every new increment, preserving its direction while enforcing all joint limits.
@@ -133,10 +100,5 @@ classdef ActionManagerRightArmNonCoop < handle
             end
             obj.currentActionName = actionName;
         end
-
-        function addUnifyingTaskList(obj, unifiedTaskList)
-            obj.unifiedTaskList = unifiedTaskList;
-        end
-
     end
 end

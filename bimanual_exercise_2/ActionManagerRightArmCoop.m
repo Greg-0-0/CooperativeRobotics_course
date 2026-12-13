@@ -80,7 +80,7 @@ classdef ActionManagerRightArmCoop < handle
                 
                 if ~isempty(obj.unifiedTaskList)
                     firstActionTasks = obj.actions{"go to object"};
-                    secondActionTasks = obj.actions{"move the object"};
+                    secondActionTasks = obj.actions{"move the object with cooperative velocities"};
                     thirdActionTasks = obj.actions{"stop the motion"};
 
                     if endFirstAction == 0

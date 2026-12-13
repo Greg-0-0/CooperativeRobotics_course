@@ -8,6 +8,9 @@ classdef TaskTool < Task
         feedbackGain = 1           % Proportional gain converting Cartesian error into a velocity reference [1/s].
         maxAngularVelocity = 0.3   % Maximum absolute angular-velocity component [rad/s].
         maxLinearVelocity = 0.3    % Maximum absolute linear-velocity component [m/s].
+        nonCoopFlag = 0            % Flag to determine whether the task is computing a reference rate for the non coop action.
+        tJo                        % Rigid body jacobian to control each tool together with the object grasped.
+        xdotbar_o                  % Reference rate computed by the Reference Generator
     end
 
     methods
@@ -32,12 +35,16 @@ classdef TaskTool < Task
             % Output:
             %   None. Updates obj.xdotbar in [angular; linear] order, expressed in the world frame.
             % CartesianError returns geometric errors. The feedback gain converts them into velocity references before angular and linear parts are bounded independently.
-            [angularError, linearError] = CartesianError(obj.robot.wTg, obj.robot.wTt);
-            obj.robot.orientationError = angularError;
-            obj.robot.positionError = linearError;
-            obj.xdotbar = obj.feedbackGain*[angularError; linearError];
-            obj.xdotbar(1:3) = Saturate(obj.xdotbar(1:3), obj.maxAngularVelocity);
-            obj.xdotbar(4:6) = Saturate(obj.xdotbar(4:6), obj.maxLinearVelocity);
+            if obj.nonCoopFlag == 0
+                [angularError, linearError] = CartesianError(obj.robot.wTg, obj.robot.wTt);
+                obj.robot.orientationError = angularError;
+                obj.robot.positionError = linearError;
+                obj.xdotbar = obj.feedbackGain*[angularError; linearError];
+                obj.xdotbar(1:3) = Saturate(obj.xdotbar(1:3), obj.maxAngularVelocity);
+                obj.xdotbar(4:6) = Saturate(obj.xdotbar(4:6), obj.maxLinearVelocity);
+            else
+                obj.xdotbar = obj.xdotbar_o;
+            end
         end
 
         function updateJacobian(obj)
@@ -45,12 +52,26 @@ classdef TaskTool < Task
             %
             % Output:
             %   None. Updates obj.J with columns ordered as [left arm; right arm].
-            obj.J = obj.robot.wJt;
+            if obj.nonCoopFlag == 0
+                obj.J = obj.robot.wJt;
+            else
+                obj.J = obj.tJo*obj.robot.wJt;
+            end
         end
 
         function updateActivation(obj)
             %UPDATEACTIVATION Keep all six Cartesian components fully active.
             obj.A = eye(6);
+        end
+
+        function updateNonCoopVelData(obj, xdotbar_o, tJo, nonCoopFlag)
+            obj.nonCoopFlag = nonCoopFlag;
+            obj.xdotbar_o = xdotbar_o;
+            obj.tJo = tJo;
+        end
+
+        function J = getJacobian(obj)
+            J = obj.J;
         end
     end
 end
